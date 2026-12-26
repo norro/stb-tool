@@ -1,0 +1,3 @@
+include CHANGELOG.md
+include docs/format.md docs/releasing.md
+include tests/fixtures/familienbande-linux-26.11.12.stb tests/fixtures/family.ged
