@@ -1,5 +1,7 @@
 # STB Tool - v0.1.1
 
+[![CI status on main](https://github.com/norro/stb-tool/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/norro/stb-tool/actions/workflows/ci.yml?query=branch%3Amain+event%3Apush)
+
 STB Tool inspects native [Familienbande](https://www.familienbande-genealogie.de/)
 `.STB` family-tree files. It checks person records, unique IDs, and
 relationship targets, then checks that reserializing the parsed file
@@ -68,6 +70,9 @@ See the [format notes](docs/format.md) for the supported file profile and
 the scope of each check.
 
 ## Development
+
+CI tests Python 3.9 through 3.15 on Linux and Python 3.15 on macOS and
+Windows. It also builds, installs, and tests the wheel and source distribution.
 
 Run `python -m unittest discover -s tests -v` from the checkout.
 See [releasing](docs/releasing.md) for package builds and publishing.
