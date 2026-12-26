@@ -11,11 +11,15 @@ reproduces the original bytes. Inspection is read-only and runs locally.
 
 Requires Python 3.9 or later. The tool uses the Python standard library.
 
-From a checkout, run `python -m pip install .` in a virtual environment,
-or `pipx install .` for an isolated command-line installation.
+Install the CLI from [PyPI](https://pypi.org/project/stb-tool/) with pipx:
 
-After the package is published on PyPI, use `pipx install stb-tool` or
-`python -m pip install stb-tool`.
+```sh
+pipx install stb-tool
+```
+
+For use from Python, install it in your virtual environment with
+`python -m pip install stb-tool`. From a source checkout, use
+`python -m pip install .` or `pipx install .`.
 
 ## Command-line interface
 
