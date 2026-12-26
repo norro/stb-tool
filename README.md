@@ -15,7 +15,9 @@ or `pipx install .` for an isolated command-line installation.
 After the package is published on PyPI, use `pipx install stb-tool` or
 `python -m pip install stb-tool`.
 
-## Inspect a tree
+## Command-line interface
+
+`inspect` validates an STB file and prints a JSON report.
 
 ```sh
 stb-tool inspect tree.stb
@@ -32,19 +34,34 @@ relationship slots. `--person-id` adds personal fields and notes. Treat
 reports as sensitive and share them only when appropriate. Errors go to
 standard error and return status 2.
 
-## Use from Python
+## Python API
+
+Import `Document` and `STBError` from `stb_tool`.
+
+| Interface | Result |
+|---|---|
+| `Document(data)` | Parses and validates STB bytes. Raises `STBError` for invalid or unsupported data. |
+| `tree.count` | Number of people. |
+| `tree.people` | Dictionary of person records keyed by their numeric STB index. Each record includes its person ID, name fields, birth date and place, and baptism date and place. |
+| `tree.person_details(person_id)` | One person's record plus note and baptism source. Accepts an optional leading `$` and raises `STBError` for an unknown ID. |
+| `tree.references` | A list of `(owner_index, role, target_index)` tuples for partners, parents, and children. Target index `0` denotes an empty slot. |
+| `tree.summary()` | Dictionary with counts, byte length, SHA-256 checksum, and validation flags. |
+| `tree.serialize()` | Re-encodes the parsed document as bytes in memory. An unmodified document reproduces the input byte for byte. |
 
 ```python
 from pathlib import Path
 
-from stb_tool import Document, STBError
+from stb_tool import Document
 
-try:
-    tree = Document(Path("tree.stb").read_bytes())
-except STBError as error:
-    print(error)
-else:
-    print(tree.summary()["persons"])
+tree = Document(Path("tree.stb").read_bytes())
+print(tree.summary())
+
+for index, person in tree.people.items():
+    print(index, person["given_name"], person["surname"])
+
+first = tree.people[1]
+print(tree.person_details(first["id"]))
+print(tree.references)
 ```
 
 See the [format notes](docs/format.md) for the supported file profile and
