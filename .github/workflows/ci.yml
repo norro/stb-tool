@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        python: ['3.9', '3.10', '3.11', '3.12', '3.13', '3.14', '3.15']
+        include:
+          - os: macos-latest
+            python: '3.15'
+          - os: windows-latest
+            python: '3.15'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m unittest discover -s tests -v
+
+  package:
+    needs: tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.15'
+      - run: python -m pip install build twine
+      - run: python -m build
+      - run: python -m twine check --strict dist/*
+      - name: Install and test both distributions
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          for artifact in "$GITHUB_WORKSPACE"/dist/*; do
+            sandbox="$(mktemp -d)"
+            python -m venv "$sandbox/venv"
+            "$sandbox/venv/bin/python" -m pip install --no-deps "$artifact"
+            (
+              cd "$sandbox"
+              "$sandbox/venv/bin/stb-tool" --version
+              "$sandbox/venv/bin/python" -I -m unittest discover -s "$GITHUB_WORKSPACE/tests" -v
+              if [[ -n "$RELEASE_TAG" ]]; then
+                version="$("$sandbox/venv/bin/python" -I -c 'from importlib.metadata import version; print(version("stb-tool"))')"
+                if [[ "$RELEASE_TAG" != "v$version" ]]; then
+                  printf 'Release tag %s must match package version v%s\n' "$RELEASE_TAG" "$version" >&2
+                  exit 1
+                fi
+              fi
+            )
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: python-distributions
+          path: dist/
+          if-no-files-found: error
