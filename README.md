@@ -1,4 +1,4 @@
-# STB Tool - v0.1.0
+# STB Tool - v0.1.1
 
 STB Tool inspects native [Familienbande](https://www.familienbande-genealogie.de/)
 `.STB` family-tree files. It checks person records, unique IDs, and

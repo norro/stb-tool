@@ -11,7 +11,7 @@ from pathlib import Path
 import re
 import struct
 
-__version__ = '0.1.0'
+__version__ = '0.1.1'
 MAGIC = b'\x05Linux\x0a02.07.2005'
 PREFIX = ('given_name', 'name_1', 'name_2', 'surname', 'name_4',
           'birth_date', 'birth_place', 'baptism_date', 'baptism_place')

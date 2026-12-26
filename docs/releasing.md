@@ -31,7 +31,7 @@ virtual environment and run `stb-tool --version`.
    for subsequent configuration changes.
 4. Update `stb_tool.__version__`, the README title, and the changelog
    together for a new version. Publish a GitHub release with the matching
-   tag, for example `v0.1.0`. Select the existing tag if it has already been
+   tag, for example `v0.1.1`. Select the existing tag if it has already been
    pushed. The workflow runs CI, verifies the tag against
    the built package, tests both distributions, then uploads them to PyPI
    using OpenID Connect.
