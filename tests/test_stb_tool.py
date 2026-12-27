@@ -1,15 +1,20 @@
-"""Parser and CLI tests using independently encoded synthetic records."""
+"""Parser, writer, and CLI tests using independently encoded synthetic records."""
 
 import hashlib
 import json
+from decimal import Decimal
 from pathlib import Path
 import struct
 import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timezone
 
-from stb_tool import Document, STBError, __version__
+from stb_tool import (
+    Document, STBError, __version__,
+    make_change, validate_change, apply_bundle,
+)
 
 
 SIGNATURE = b'\x05Linux\x0a02.07.2005'
@@ -195,6 +200,250 @@ class CLITests(unittest.TestCase):
                 self.assertEqual(result.returncode, 2)
                 self.assertEqual(result.stdout, '')
                 self.assertIn(message, result.stderr)
+
+
+class WriteTests(unittest.TestCase):
+    def setUp(self):
+        self.data = tree(
+            record(1, FIRST_ID, name='Léonie', surname='Example'),
+            record(2, SECOND_ID, name='Ivo', surname='Example', parent=1),
+        )
+        self.doc = Document(self.data)
+        self.source_sha = hashlib.sha256(self.data).hexdigest()
+
+    def make_patch(self, **overrides):
+        patch = {
+            'schema_version': 1,
+            'source_sha256': self.source_sha,
+            'person_id': '$' + FIRST_ID,
+            'reason': 'Correct baptism date',
+            'evidence': {
+                'source': 'Church register',
+                'finding': 'Date corrected',
+                'review_date': '2026-12-27',
+            },
+            'operation': 'edit_field',
+            'field': 'baptism_date',
+            'expected_old': '',
+            'new_value': '15.03.1900',
+        }
+        patch.update(overrides)
+        return patch
+
+    def test_edit_field(self):
+        patch = self.make_patch()
+        after = make_change(self.data, patch)
+        report = validate_change(self.data, after, patch)
+
+        self.assertEqual(report['changed_field'], 'p1.baptism_date')
+        self.assertEqual(report['old_value'], '')
+        self.assertEqual(report['new_value'], '15.03.1900')
+        self.assertTrue(report['checks']['value_read_back'])
+        self.assertTrue(report['checks']['all_other_bytes_unchanged'])
+        self.assertTrue(report['checks']['inverse_equals_original'])
+
+        # Verify the modified document parses correctly
+        new_doc = Document(after)
+        details = new_doc.person_details(FIRST_ID)
+        self.assertEqual(details['baptism_date'], '15.03.1900')
+
+    def test_edit_field_wrong_old_value(self):
+        patch = self.make_patch(expected_old='wrong')
+        with self.assertRaisesRegex(STBError, 'existing value does not match'):
+            make_change(self.data, patch)
+
+    def test_edit_field_wrong_checksum(self):
+        patch = self.make_patch(source_sha256='0' * 64)
+        with self.assertRaisesRegex(STBError, 'checksum does not match'):
+            make_change(self.data, patch)
+
+    def test_edit_field_invalid_date(self):
+        for value, error in (('invalid', 'DD.MM.YYYY'), ('31.02.1900', 'valid calendar date')):
+            with self.subTest(value=value), self.assertRaisesRegex(STBError, error):
+                make_change(self.data, self.make_patch(new_value=value))
+
+    def test_invalid_review_date(self):
+        patch = self.make_patch()
+        patch['evidence']['review_date'] = '2026-02-31'
+        with self.assertRaisesRegex(STBError, 'review date must be a valid calendar date'):
+            make_change(self.data, patch)
+
+    def test_edit_field_not_allowed(self):
+        patch = self.make_patch(field='given_name')
+        with self.assertRaisesRegex(STBError, 'Field cannot be edited'):
+            make_change(self.data, patch)
+
+    def test_add_person(self):
+        new_id = f'{3:036X}'
+        patch = self.make_patch(
+            operation='add_person',
+            person_id='$' + new_id,
+            created_at='2026-12-27T12:00:00Z',
+            person={
+                'given_name': 'Max',
+                'surname': 'Mustermann',
+                'sex': 'male',
+                'baptism_date': '01.01.2000',
+            },
+        )
+        # Remove edit_field specific keys
+        for key in ('field', 'expected_old', 'new_value'):
+            patch.pop(key, None)
+
+        after = make_change(self.data, patch)
+        report = validate_change(self.data, after, patch)
+
+        self.assertEqual(report['operation'], 'add_person')
+        self.assertEqual(report['person_index'], 3)
+        self.assertEqual(report['person_id'], '$' + new_id)
+        self.assertTrue(report['checks']['exactly_one_person_added'])
+        self.assertTrue(report['checks']['inverse_equals_original'])
+
+        # Verify the modified document
+        new_doc = Document(after)
+        self.assertEqual(new_doc.count, 3)
+        details = new_doc.person_details(new_id)
+        self.assertEqual(details['given_name'], 'Max')
+        self.assertEqual(details['surname'], 'Mustermann')
+        expected_seconds = (datetime(2026, 12, 27, 12, tzinfo=timezone.utc)
+                            - datetime(1904, 1, 1, tzinfo=timezone.utc)).total_seconds()
+        for index in range(25):
+            stamp = new_doc.tokens[f'p3.timestamp.{index}'].value
+            self.assertRegex(stamp, r'^\d\.\d+e[+-]\d+$')
+            self.assertEqual(Decimal(stamp), expected_seconds)
+
+    def test_add_person_duplicate_id(self):
+        patch = self.make_patch(
+            operation='add_person',
+            person_id='$' + FIRST_ID,  # Already exists
+            created_at=datetime(2026, 12, 27, 12, 0, 0, tzinfo=timezone.utc).isoformat(),
+            person={'given_name': 'Max', 'sex': 'male'},
+        )
+        for key in ('field', 'expected_old', 'new_value'):
+            patch.pop(key, None)
+
+        with self.assertRaisesRegex(STBError, 'already exists'):
+            make_change(self.data, patch)
+
+    def test_add_person_missing_name(self):
+        new_id = f'{3:036X}'
+        patch = self.make_patch(
+            operation='add_person',
+            person_id='$' + new_id,
+            created_at=datetime(2026, 12, 27, 12, 0, 0, tzinfo=timezone.utc).isoformat(),
+            person={'sex': 'male'},  # No given_name or surname
+        )
+        for key in ('field', 'expected_old', 'new_value'):
+            patch.pop(key, None)
+
+        with self.assertRaisesRegex(STBError, 'given name or surname is required'):
+            make_change(self.data, patch)
+
+    def test_apply_bundle(self):
+        patch = self.make_patch()
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'source.stb'
+            source.write_bytes(self.data)
+            bundle = Path(directory) / 'output'
+
+            report = apply_bundle(source, patch, bundle)
+
+            self.assertTrue(bundle.exists())
+            self.assertTrue((bundle / 'original.STB').exists())
+            self.assertTrue((bundle / 'verified_copy.STB').exists())
+            self.assertTrue((bundle / 'patch.json').exists())
+            self.assertTrue((bundle / 'verification_report.json').exists())
+
+            # Original unchanged
+            self.assertEqual(source.read_bytes(), self.data)
+            self.assertEqual((bundle / 'original.STB').read_bytes(), self.data)
+
+            # Verified copy has the change
+            new_doc = Document((bundle / 'verified_copy.STB').read_bytes())
+            details = new_doc.person_details(FIRST_ID)
+            self.assertEqual(details['baptism_date'], '15.03.1900')
+
+            self.assertEqual(report['source_unchanged'], True)
+
+    def test_apply_bundle_existing_directory(self):
+        patch = self.make_patch()
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'source.stb'
+            source.write_bytes(self.data)
+            bundle = Path(directory) / 'output'
+            bundle.mkdir()  # Already exists
+
+            with self.assertRaisesRegex(STBError, 'already exists'):
+                apply_bundle(source, patch, bundle)
+
+
+class WriteCLITests(unittest.TestCase):
+    def run_cli(self, *args):
+        return subprocess.run(
+            [sys.executable, '-m', 'stb_tool', *args],
+            text=True,
+            encoding='utf-8',
+            capture_output=True,
+        )
+
+    def setUp(self):
+        self.data = tree(record(1, FIRST_ID, name='Léonie', surname='Example'))
+        self.source_sha = hashlib.sha256(self.data).hexdigest()
+
+    def make_patch(self):
+        return {
+            'schema_version': 1,
+            'source_sha256': self.source_sha,
+            'person_id': '$' + FIRST_ID,
+            'reason': 'Correct baptism date',
+            'evidence': {
+                'source': 'Church register',
+                'finding': 'Date corrected',
+                'review_date': '2026-12-27',
+            },
+            'operation': 'edit_field',
+            'field': 'baptism_date',
+            'expected_old': '',
+            'new_value': '15.03.1900',
+        }
+
+    def test_apply_and_verify_cli(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'source.stb'
+            source.write_bytes(self.data)
+            patch_file = Path(directory) / 'patch.json'
+            patch_file.write_text(json.dumps(self.make_patch()))
+            bundle = Path(directory) / 'output'
+
+            # Apply
+            result = self.run_cli('apply', str(source), str(patch_file), str(bundle))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            report = json.loads(result.stdout)
+            self.assertEqual(report['source_unchanged'], True)
+
+            # Verify
+            verified_copy = bundle / 'verified_copy.STB'
+            result = self.run_cli('verify', str(source), str(patch_file), str(verified_copy))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            report = json.loads(result.stdout)
+            self.assertTrue(report['checks']['value_read_back'])
+
+    def test_apply_cli_invalid_patch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'source.stb'
+            source.write_bytes(self.data)
+            patch_file = Path(directory) / 'patch.json'
+            bundle = Path(directory) / 'output'
+
+            for content, message in (('{', 'ERROR:'), ('{}', 'Unknown patch version'),
+                                     ('[]', 'The patch must be a JSON object')):
+                with self.subTest(content=content):
+                    patch_file.write_text(content)
+                    result = self.run_cli('apply', str(source), str(patch_file), str(bundle))
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn(message, result.stderr)
+                    self.assertNotIn('Traceback', result.stderr)
+                    self.assertFalse(bundle.exists())
 
 
 if __name__ == '__main__':

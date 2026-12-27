@@ -2,10 +2,11 @@
 
 [![CI status on main](https://github.com/norro/stb-tool/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/norro/stb-tool/actions/workflows/ci.yml?query=branch%3Amain+event%3Apush)
 
-STB Tool inspects native [Familienbande](https://www.familienbande-genealogie.de/)
+STB Tool inspects and patches native [Familienbande](https://www.familienbande-genealogie.de/)
 `.STB` family-tree files. It checks person records, unique IDs, and
 relationship targets, then checks that reserializing the parsed file
-reproduces the original bytes. Inspection is read-only and runs locally.
+reproduces the original bytes. Write operations apply JSON patches and
+create verified copies. All operations run locally.
 
 ## Install
 
@@ -40,6 +41,66 @@ relationship slots. `--person-id` adds personal fields and notes. Treat
 reports as sensitive and share them only when appropriate. Errors go to
 standard error and return status 2.
 
+## Writing changes with JSON patches
+
+`apply` applies a JSON patch and creates a bundle directory with the
+original file, a verified copy, the patch, and a verification report.
+`verify` checks an existing copy against a patch without creating a bundle.
+
+```sh
+stb-tool apply tree.stb patch.json output_bundle/
+stb-tool verify tree.stb patch.json output_bundle/verified_copy.STB
+```
+
+A patch has this structure:
+
+```json
+{
+  "schema_version": 1,
+  "source_sha256": "<sha256 of original file>",
+  "person_id": "$000000000000000000000000000000000001",
+  "reason": "Correct baptism date",
+  "evidence": {
+    "source": "Church register entry",
+    "finding": "Date corrected from 01.01.1900 to 15.03.1900",
+    "review_date": "2026-12-27"
+  },
+  "operation": "edit_field",
+  "field": "baptism_date",
+  "expected_old": "01.01.1900",
+  "new_value": "15.03.1900"
+}
+```
+
+Supported operations:
+
+| Operation | Description |
+|---|---|
+| `edit_field` | Change `baptism_date`, `baptism_place`, or `note` for one person. |
+| `add_person` | Add a new person without relationships, images, or events. |
+
+Editable fields for `edit_field`: `baptism_date`, `baptism_place`, `note`.
+Baptism dates use `DD.MM.YYYY` format. The `add_person` operation requires
+a unique 36-character uppercase hexadecimal person ID. Include `created_at`
+as an ISO 8601 timestamp with a time zone, such as `2026-12-27T12:00:00Z`.
+The `person` object accepts `given_name`, `surname`, `sex`, `baptism_date`,
+`baptism_place`, `baptism_source`, and `note`. Supply a given name or surname
+and set `sex` to `male` or `female`. A baptism source requires a baptism date.
+
+Every write operation verifies that:
+- Exactly the intended change was made
+- All other bytes remain unchanged
+- Reversing the change restores the original bytes
+- Relationship references remain valid
+
+The bundle directory contains:
+- `original.STB` - byte-identical copy of the source
+- `verified_copy.STB` - the modified file
+- `patch.json` - the applied patch
+- `verification_report.json` - detailed verification results
+
+Treat patches and reports as sensitive. They contain personal data.
+
 ## Python API
 
 Import `Document` and `STBError` from `stb_tool`.
@@ -53,6 +114,8 @@ Import `Document` and `STBError` from `stb_tool`.
 | `tree.references` | A list of `(owner_index, role, target_index)` tuples for partners, parents, and children. Target index `0` denotes an empty slot. |
 | `tree.summary()` | Dictionary with counts, byte length, SHA-256 checksum, and validation flags. |
 | `tree.serialize()` | Re-encodes the parsed document as bytes in memory. An unmodified document reproduces the input byte for byte. |
+| `make_change(before, patch)` | Apply a patch dictionary to STB bytes and return the modified bytes. Raises `STBError` for invalid patches. |
+| `validate_change(before, after, patch)` | Verify that `after` is `before` with exactly the patch's changes applied. Returns a verification report. |
 
 ```python
 from pathlib import Path
