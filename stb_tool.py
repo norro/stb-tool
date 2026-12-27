@@ -18,7 +18,7 @@ import shutil
 import struct
 import tempfile
 
-__version__ = '0.1.1'
+__version__ = '0.2.0'
 MAGIC = b'\x05Linux\x0a02.07.2005'
 PREFIX = ('given_name', 'name_1', 'name_2', 'surname', 'name_4',
           'birth_date', 'birth_place', 'baptism_date', 'baptism_place')

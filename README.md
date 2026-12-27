@@ -1,4 +1,4 @@
-# STB Tool - v0.1.1
+# STB Tool - v0.2.0
 
 [![CI status on main](https://github.com/norro/stb-tool/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/norro/stb-tool/actions/workflows/ci.yml?query=branch%3Amain+event%3Apush)
 
